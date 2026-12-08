@@ -1,20 +1,169 @@
-name: Jekyll site CI
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FutureX Pro - Futures Signals</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lightweight-charts/4.1.3/lightweight-charts.standalone.production.js"></script>
+<style>
+:root{--bg:#0b0e11;--card:#161a1e;--line:#2b3139;--txt:#eaecef;--mut:#848e9c;--g:#0ecb81;--r:#f6465d;--neon:#39ff14}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,Arial,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:18px;color:var(--neon)}
+.ctrl{display:flex;gap:6px;flex-wrap:wrap}
+select,button{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:7px 10px;font-size:14px}
+button.on{border-color:var(--neon);color:var(--neon)}
+main{display:grid;grid-template-columns:1fr;gap:12px;padding:12px;max-width:1200px;margin:auto}
+@media(min-width:900px){main{grid-template-columns:2fr 1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+#chart{height:380px}
+.price{font-size:26px;font-weight:700}
+.sig{font-size:34px;font-weight:800;text-align:center;padding:10px;border-radius:8px;margin:8px 0}
+.LONG{background:rgba(14,203,129,.15);color:var(--g)}
+.SHORT{background:rgba(246,70,93,.15);color:var(--r)}
+.WAIT{background:rgba(132,142,156,.15);color:var(--mut)}
+.row{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.row:last-child{border:0}
+.g{color:var(--g)}.r{color:var(--r)}
+ul{margin:8px 0 0;padding-left:18px;color:var(--mut);font-size:13px}
+.bar{height:6px;background:var(--line);border-radius:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--neon)}
+footer{text-align:center;color:var(--mut);font-size:12px;padding:16px}
+#err{color:var(--r);font-size:13px;padding:0 14px}
+input{background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:7px;width:90px}
+</style>
+</head>
+<body>
+<header>
+  <h1>⚡ FutureX Pro</h1>
+  <div class="ctrl">
+    <select id="sym"></select>
+    <span id="tfs"></span>
+  </div>
+</header>
+<div id="err"></div>
+<main>
+  <section class="card">
+    <div><span class="price" id="price">--</span> <span id="chg" style="margin-left:8px"></span></div>
+    <div id="chart"></div>
+  </section>
+  <aside>
+    <div class="card">
+      <div style="color:var(--mut);font-size:13px">Signal (<span id="tfl"></span>)</div>
+      <div class="sig WAIT" id="sig">WAIT</div>
+      <div style="font-size:13px;color:var(--mut)">Confidence: <b id="conf" style="color:var(--txt)">0%</b></div>
+      <div class="bar"><i id="confbar" style="width:0"></i></div>
+      <div style="margin-top:10px">
+        <div class="row"><span>Entry</span><b id="en">-</b></div>
+        <div class="row"><span>Stop Loss</span><b class="r" id="sl">-</b></div>
+        <div class="row"><span>TP1</span><b class="g" id="t1">-</b></div>
+        <div class="row"><span>TP2</span><b class="g" id="t2">-</b></div>
+        <div class="row"><span>TP3</span><b class="g" id="t3">-</b></div>
+      </div>
+      <ul id="why"></ul>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <div style="color:var(--mut);font-size:13px;margin-bottom:6px">Risk Calculator</div>
+      <div class="row"><span>Balance ($)</span><input id="bal" type="number" value="100"></div>
+      <div class="row"><span>Risk (%)</span><input id="rsk" type="number" value="2"></div>
+      <div class="row"><span>Leverage</span><span id="lev"></span></div>
+      <div class="row"><span>Position size</span><b id="pos">-</b></div>
+      <div class="row"><span>Max loss</span><b class="r" id="ml">-</b></div>
+    </div>
+  </aside>
+</main>
+<footer>This is not financial advice. Crypto trading is risky.</footer>
 
-on:
-  push:
-    branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
+<script>
+const SYMS=["BTCUSDT","ETHUSDT","BNBUSDT","SOLUSDT","XRPUSDT","DOGEUSDT","ADAUSDT","AVAXUSDT","LINKUSDT","TRXUSDT"];
+const TFS=["5m","15m","1h","4h","1d"];
+let sym="BTCUSDT",tf="15m",lev=10,candles=[],ws=null,last=null;
+const $=id=>document.getElementById(id);
+$("sym").innerHTML=SYMS.map(s=>`<option>${s}</option>`).join("");
+$("sym").onchange=e=>{sym=e.target.value;load()};
+$("tfs").innerHTML=TFS.map(t=>`<button data-t="${t}">${t}</button>`).join("");
+$("tfs").onclick=e=>{if(e.target.dataset.t){tf=e.target.dataset.t;load()}};
+$("lev").innerHTML=[5,10,20].map(l=>`<button data-l="${l}">${l}x</button>`).join(" ");
+$("lev").onclick=e=>{if(e.target.dataset.l){lev=+e.target.dataset.l;calc()}};
+["bal","rsk"].forEach(i=>$(i).oninput=calc);
 
-jobs:
-  build:
+const chart=LightweightCharts.createChart($("chart"),{
+  layout:{background:{color:"#161a1e"},textColor:"#848e9c"},
+  grid:{vertLines:{color:"#1f242a"},horzLines:{color:"#1f242a"}},
+  timeScale:{timeVisible:true,borderColor:"#2b3139"},rightPriceScale:{borderColor:"#2b3139"},
+  autoSize:true});
+const cs=chart.addCandlestickSeries({upColor:"#0ecb81",downColor:"#f6465d",borderVisible:false,wickUpColor:"#0ecb81",wickDownColor:"#f6465d"});
+const e20=chart.addLineSeries({color:"#39ff14",lineWidth:1,priceLineVisible:false});
+const e50=chart.addLineSeries({color:"#f0b90b",lineWidth:1,priceLineVisible:false});
 
-    runs-on: ubuntu-latest
+function ema(v,p){const k=2/(p+1);let o=[],e=v[0];v.forEach((x,i)=>{e=i?x*k+e*(1-k):x;o.push(e)});return o}
+function rsi(c,p=14){let g=0,l=0;for(let i=1;i<=p;i++){const d=c[i]-c[i-1];d>0?g+=d:l-=d}g/=p;l/=p;
+  for(let i=p+1;i<c.length;i++){const d=c[i]-c[i-1];g=(g*(p-1)+Math.max(d,0))/p;l=(l*(p-1)+Math.max(-d,0))/p}
+  return l===0?100:100-100/(1+g/l)}
+function atr(cd,p=14){let a=0;for(let i=1;i<cd.length;i++){const tr=Math.max(cd[i].high-cd[i].low,Math.abs(cd[i].high-cd[i-1].close),Math.abs(cd[i].low-cd[i-1].close));a=i<=p?a+tr/p:(a*(p-1)+tr)/p}return a}
+const fmt=n=>n>=100?n.toFixed(2):n>=1?n.toFixed(4):n.toFixed(6);
 
-    steps:
-    - uses: actions/checkout@v4
-    - name: Build the site in the jekyll/builder container
-      run: |
-        docker run \
-        -v ${{ github.workspace }}:/srv/jekyll -v ${{ github.workspace }}/_site:/srv/jekyll/_site \
-        jekyll/builder:latest /bin/bash -c "chmod -R 777 /srv/jekyll && jekyll build --future"
+function analyze(){
+  if(candles.length<60)return;
+  const c=candles.map(x=>x.close),a20=ema(c,20),a50=ema(c,50);
+  e20.setData(candles.map((x,i)=>({time:x.time,value:a20[i]})));
+  e50.setData(candles.map((x,i)=>({time:x.time,value:a50[i]})));
+  const m=ema(c,12).map((v,i)=>v-ema(c,26)[i]),sg=ema(m,9),n=c.length-1;
+  const h=m[n]-sg[n],hp=m[n-1]-sg[n-1],R=rsi(c),A=atr(candles),px=c[n];
+  let s=0,why=[];
+  if(a20[n]>a50[n]){s+=2;why.push("EMA20 above EMA50 (uptrend)")}else{s-=2;why.push("EMA20 below EMA50 (downtrend)")}
+  if(px>a50[n]){s+=1;why.push("Price above EMA50")}else{s-=1;why.push("Price below EMA50")}
+  if(R<30){s+=2;why.push("RSI "+R.toFixed(0)+" oversold (bounce possible)")}
+  else if(R>70){s-=2;why.push("RSI "+R.toFixed(0)+" overbought (pullback possible)")}
+  else if(R>50){s+=1;why.push("RSI "+R.toFixed(0)+" bullish momentum")}
+  else{s-=1;why.push("RSI "+R.toFixed(0)+" bearish momentum")}
+  if(h>0){s+=1;why.push("MACD histogram positive")}else{s-=1;why.push("MACD histogram negative")}
+  if(h>hp){s+=1;why.push("MACD momentum rising")}else{s-=1;why.push("MACD momentum falling")}
+  const dir=s>=4?"LONG":s<=-4?"SHORT":"WAIT",conf=Math.min(92,45+Math.abs(s)*7),k=dir==="SHORT"?-1:1;
+  $("sig").textContent=dir;$("sig").className="sig "+dir;
+  $("conf").textContent=conf+"%";$("confbar").style.width=conf+"%";
+  const set=(id,v)=>$(id).textContent=dir==="WAIT"?"-":fmt(v);
+  last={px,sl:A*1.5,dir};
+  set("en",px);set("sl",px-k*A*1.5);set("t1",px+k*A*1.5);set("t2",px+k*A*3);set("t3",px+k*A*4.5);
+  $("why").innerHTML=why.map(w=>`<li>${w}</li>`).join("");
+  calc();
+}
+function calc(){
+  const b=+$("bal").value,r=+$("rsk").value/100;
+  document.querySelectorAll("#lev button").forEach(x=>x.classList.toggle("on",+x.dataset.l===lev));
+  if(!last||last.dir==="WAIT"){$("pos").textContent="-";$("ml").textContent="-";return}
+  const loss=b*r,size=loss/(last.sl/last.px);
+  $("pos").textContent="$"+size.toFixed(2)+" (margin $"+(size/lev).toFixed(2)+")";
+  $("ml").textContent="$"+loss.toFixed(2);
+}
+async function load(){
+  $("err").textContent="";$("tfl").textContent=tf;
+  document.querySelectorAll("#tfs button").forEach(x=>x.classList.toggle("on",x.dataset.t===tf));
+  if(ws){ws.onclose=null;ws.close()}
+  try{
+    const r=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${tf}&limit=300`);
+    const d=await r.json();if(!Array.isArray(d))throw 0;
+    candles=d.map(k=>({time:k[0]/1000,open:+k[1],high:+k[2],low:+k[3],close:+k[4]}));
+    cs.setData(candles);analyze();chart.timeScale().fitContent();
+    const o=candles[candles.length-1];$("price").textContent=fmt(o.close);
+    live();
+  }catch(e){$("err").textContent="Binance data load nahi hua. VPN/region check karein ya page refresh karein."}
+}
+function live(){
+  ws=new WebSocket(`wss://fstream.binance.com/ws/${sym.toLowerCase()}@kline_${tf}`);
+  ws.onmessage=m=>{
+    const k=JSON.parse(m.data).k,c={time:k.t/1000,open:+k.o,high:+k.h,low:+k.l,close:+k.c};
+    const l=candles[candles.length-1];
+    if(l.time===c.time)candles[candles.length-1]=c;else candles.push(c);
+    cs.update(c);$("price").textContent=fmt(c.close);
+    const ch=(c.close/candles[0].close-1)*100;
+    $("chg").textContent=(ch>=0?"+":"")+ch.toFixed(2)+"%";$("chg").className=ch>=0?"g":"r";
+    analyze();
+  };
+  ws.onclose=()=>setTimeout(live,3000);
+}
+load();
+</script>
+</body>
+</html>
